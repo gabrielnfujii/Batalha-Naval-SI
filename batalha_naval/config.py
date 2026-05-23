@@ -1,0 +1,4 @@
+HOST = "127.0.0.1"
+PORT = 5000
+BOARD_SIZE = 5
+SHIP_SIZES = (2, 3)
