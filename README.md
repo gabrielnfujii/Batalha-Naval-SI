@@ -1,5 +1,7 @@
 # Batalha Naval Distribuido
 
+Projeto da faculdade da materia Sistemas Distribuidos.
+
 MVP em Python usando sockets TCP.
 
 ## Arquitetura
