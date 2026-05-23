@@ -97,7 +97,7 @@ def handle_placement(player: PlayerState) -> None:
             parts = command.upper().split()
 
             if len(parts) not in {3, 4} or parts[0] != "PLACE":
-                send_line(player, "ERROR Use: PLACE A1 H R")
+                send_line(player, "ERROR Use: PLACE A1 H D")
                 continue
 
             _, coord_text, orientation = parts[:3]

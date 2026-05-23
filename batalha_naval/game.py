@@ -1,25 +1,28 @@
 Coord = tuple[int, int]
 
 DEFAULT_DIRECTIONS = {
-    "H": "R",
-    "V": "D",
+    "H": "D",
+    "V": "B",
 }
 
 DIRECTION_ALIASES = {
-    "L": "L",
-    "LEFT": "L",
-    "ESQ": "L",
-    "ESQUERDA": "L",
-    "R": "R",
-    "RIGHT": "R",
-    "DIR": "R",
-    "DIREITA": "R",
-    "U": "U",
-    "UP": "U",
-    "CIMA": "U",
     "D": "D",
-    "DOWN": "D",
-    "BAIXO": "D",
+    "DIREITA": "D",
+    "DIR": "D",
+    "RIGHT": "D",
+    "R": "D",
+    "E": "E",
+    "ESQUERDA": "E",
+    "ESQ": "E",
+    "LEFT": "E",
+    "L": "E",
+    "C": "C",
+    "CIMA": "C",
+    "UP": "C",
+    "U": "C",
+    "B": "B",
+    "BAIXO": "B",
+    "DOWN": "B",
 }
 
 
@@ -42,13 +45,13 @@ def normalize_direction(orientation: str, direction: str | None = None) -> str:
 
     normalized = DIRECTION_ALIASES.get(direction.strip().upper())
     if normalized is None:
-        raise ValueError("Direcao invalida. Use L/R para horizontal ou U/D para vertical.")
+        raise ValueError("Direcao invalida. Use E/D para horizontal ou C/B para vertical.")
 
-    if orientation == "H" and normalized not in {"L", "R"}:
-        raise ValueError("Direcao invalida para horizontal. Use L ou R.")
+    if orientation == "H" and normalized not in {"E", "D"}:
+        raise ValueError("Direcao invalida para horizontal. Use E ou D.")
 
-    if orientation == "V" and normalized not in {"U", "D"}:
-        raise ValueError("Direcao invalida para vertical. Use U ou D.")
+    if orientation == "V" and normalized not in {"C", "B"}:
+        raise ValueError("Direcao invalida para vertical. Use C ou B.")
 
     return normalized
 
@@ -90,9 +93,9 @@ def build_ship_cells(
         next_col = col
 
         if orientation == "H":
-            next_col = col + offset if direction == "R" else col - offset
+            next_col = col + offset if direction == "D" else col - offset
         else:
-            next_row = row + offset if direction == "D" else row - offset
+            next_row = row + offset if direction == "B" else row - offset
 
         if next_row < 0 or next_row >= board_size or next_col < 0 or next_col >= board_size:
             raise ValueError("Navio fora do tabuleiro.")

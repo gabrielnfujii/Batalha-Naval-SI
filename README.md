@@ -42,7 +42,7 @@ Mensagens do servidor:
 - `WELCOME <jogador> <tamanho_tabuleiro>`
 - `INFO <texto>`
 - `PLACE <tamanho_navio>`
-- `PLACED <coordenada> <H|V> <L|R|U|D> <tamanho_navio>`
+- `PLACED <coordenada> <H|V> <E|D|C|B> <tamanho_navio>`
 - `START`
 - `WAIT`
 - `YOUR_TURN`
@@ -53,19 +53,19 @@ Mensagens do servidor:
 
 Mensagens do cliente:
 
-- `PLACE <coordenada> <H|V> <L|R|U|D>`
+- `PLACE <coordenada> <H|V> <E|D|C|B>`
 - `ATTACK <coordenada>`
 
 Exemplos:
 
-- `PLACE A1 H R`
-- `PLACE C4 V U`
+- `PLACE A1 H D`
+- `PLACE C4 V C`
 - `ATTACK B3`
 
 Sentidos aceitos:
 
-- horizontal: `L` para esquerda e `R` para direita
-- vertical: `U` para cima e `D` para baixo
+- horizontal: `E` para esquerda e `D` para direita
+- vertical: `C` para cima e `B` para baixo
 
 ## Instalacao
 
@@ -148,7 +148,7 @@ Observacoes:
 2. Conecte o Cliente 1.
 3. Conecte o Cliente 2.
 4. No cliente grafico, clique para posicionar os navios e atacar.
-5. Se usar o cliente de terminal, posicione com entradas como `A1 H R` ou `C4 V U` e ataque com coordenadas como `C4`.
+5. Se usar o cliente de terminal, posicione com entradas como `A1 H D` ou `C4 V C` e ataque com coordenadas como `C4`.
 6. O jogo termina quando todos os navios de um jogador forem destruidos.
 
 ## Como usar a interface grafica

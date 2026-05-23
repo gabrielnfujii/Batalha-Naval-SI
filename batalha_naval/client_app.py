@@ -42,11 +42,11 @@ def mark_incoming(board: list[list[str]], coord_text: str, result: str) -> None:
 
 def prompt_placement(ship_size: int, board_size: int) -> str:
     while True:
-        raw = input(f"Posicione o navio de tamanho {ship_size} (ex: A1 H R): ").strip().upper()
+        raw = input(f"Posicione o navio de tamanho {ship_size} (ex: A1 H D): ").strip().upper()
         parts = raw.split()
 
         if len(parts) not in {2, 3}:
-            print("Entrada invalida. Use algo como A1 H R.")
+            print("Entrada invalida. Use algo como A1 H D.")
             continue
 
         coord_text, orientation = parts[:2]
@@ -57,7 +57,7 @@ def prompt_placement(ship_size: int, board_size: int) -> str:
             normalized_direction = normalize_direction(orientation, direction)
             build_ship_cells(coord_text, orientation, ship_size, board_size, direction=normalized_direction)
         except ValueError:
-            print("Entrada invalida. Use algo como A1 H R.")
+            print("Entrada invalida. Use algo como A1 H D.")
             continue
 
         return f"PLACE {coord_text} {orientation} {normalized_direction}"

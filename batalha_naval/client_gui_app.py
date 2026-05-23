@@ -190,7 +190,7 @@ class BattleshipGUIClient(QWidget):
         self.hover_target_cell: tuple[int, int] | None = None
 
         self.orientation = "H"
-        self.direction = "R"
+        self.direction = "D"
 
         self._build_layout()
         self._build_boards(self.board_size)
@@ -318,7 +318,7 @@ class BattleshipGUIClient(QWidget):
         self.direction_buttons: dict[str, QPushButton] = {}
         self.direction_group = QButtonGroup(self)
         self.direction_group.setExclusive(True)
-        for text, value in (("Esquerda", "L"), ("Direita", "R"), ("Cima", "U"), ("Baixo", "D")):
+        for text, value in (("Esquerda", "E"), ("Direita", "D"), ("Cima", "C"), ("Baixo", "B")):
             button = self._choice_button(text)
             button.clicked.connect(lambda checked, value=value: self._set_direction(value))
             self.direction_group.addButton(button)
@@ -496,10 +496,10 @@ class BattleshipGUIClient(QWidget):
         self._refresh_boards()
 
     def _sync_direction_selection(self) -> None:
-        if self.orientation == "H" and self.direction not in {"L", "R"}:
-            self.direction = "R"
-        elif self.orientation == "V" and self.direction not in {"U", "D"}:
+        if self.orientation == "H" and self.direction not in {"E", "D"}:
             self.direction = "D"
+        elif self.orientation == "V" and self.direction not in {"C", "B"}:
+            self.direction = "B"
 
         self.orientation_buttons[self.orientation].setChecked(True)
         if self.direction in self.direction_buttons:
@@ -665,7 +665,7 @@ class BattleshipGUIClient(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor if placing_ship else Qt.CursorShape.ArrowCursor)
             button.setChecked(value == self.orientation)
 
-        allowed_directions = {"L", "R"} if self.orientation == "H" else {"U", "D"}
+        allowed_directions = {"E", "D"} if self.orientation == "H" else {"C", "B"}
         for value, button in self.direction_buttons.items():
             enabled = placing_ship and value in allowed_directions
             button.setEnabled(enabled)
@@ -995,7 +995,7 @@ class BattleshipGUIClient(QWidget):
         self.hover_target_cell = None
         self.player_label.setText("Aguardando")
         self.orientation = "H"
-        self.direction = "R"
+        self.direction = "D"
         self._build_boards(self.board_size)
 
     def _close_connection(self) -> None:
@@ -1037,10 +1037,10 @@ class BattleshipGUIClient(QWidget):
     def _format_direction_label(orientation: str, direction: str | None) -> str:
         normalized = normalize_direction(orientation, direction)
         return {
-            "L": "esquerda",
-            "R": "direita",
-            "U": "cima",
-            "D": "baixo",
+            "E": "esquerda",
+            "D": "direita",
+            "C": "cima",
+            "B": "baixo",
         }[normalized]
 
     def closeEvent(self, event) -> None:
