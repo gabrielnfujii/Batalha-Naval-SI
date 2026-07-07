@@ -19,11 +19,14 @@ MVP em Python usando sockets TCP.
 - `client.py`: ponto de entrada do cliente grafico
 - `client_terminal.py`: ponto de entrada opcional do cliente em terminal
 - `requirements.txt`: dependencia do cliente grafico
+- `pyproject.toml`: metadados e comandos instalaveis opcionais
 - `batalha_naval/config.py`: configuracoes do projeto
 - `batalha_naval/game.py`: regras e funcoes compartilhadas do tabuleiro
+- `batalha_naval/protocol.py`: parser e construtor das mensagens TCP
 - `batalha_naval/server_app.py`: fluxo principal do servidor
 - `batalha_naval/client_app.py`: fluxo principal do cliente
 - `batalha_naval/client_gui_app.py`: interface grafica compacta com PySide6
+- `tests/`: testes automatizados com `unittest`
 - `agents.md`: diretrizes do projeto
 
 ## Regras do MVP
@@ -49,7 +52,7 @@ Mensagens do servidor:
 - `SHOT_RESULT <coordenada> <MISS|HIT|SUNK>`
 - `INCOMING <coordenada> <MISS|HIT|SUNK>`
 - `ERROR <texto>`
-- `GAME_OVER <WIN|LOSE>`
+- `GAME_OVER <WIN|LOSE|OPPONENT_LEFT>`
 
 Mensagens do cliente:
 
@@ -73,6 +76,12 @@ Para usar o cliente grafico, instale a dependencia:
 
 ```powershell
 py -m pip install -r requirements.txt
+```
+
+Opcionalmente, instale o projeto em modo editavel com suporte a GUI:
+
+```powershell
+py -m pip install -e .[gui]
 ```
 
 Se quiser usar apenas o servidor e o cliente de terminal, a biblioteca padrao continua suficiente.
@@ -142,7 +151,31 @@ Observacoes:
 - nos clientes, use o IP real do servidor na rede
 - a porta padrao continua sendo `5000`
 
+### Comandos instalaveis opcionais
+
+Se o projeto foi instalado com `pip install -e .[gui]`, tambem e possivel executar:
+
+```powershell
+batalha-naval-server
+batalha-naval-client
+batalha-naval-terminal
+```
+
 ## Como testar
+
+Para rodar os testes automatizados:
+
+```powershell
+py -m unittest discover -s tests
+```
+
+Para uma checagem rapida de sintaxe:
+
+```powershell
+py -m py_compile server.py client.py client_terminal.py batalha_naval/*.py tests/*.py
+```
+
+Para testar uma partida manualmente:
 
 1. Inicie o servidor.
 2. Conecte o Cliente 1.
@@ -160,6 +193,9 @@ Observacoes:
 5. Quando o servidor pedir posicionamento, escolha `Horizontal` ou `Vertical`, depois o sentido (`Esquerda`, `Direita`, `Cima` ou `Baixo`) e clique na celula desejada.
 6. Quando for sua vez, clique em uma celula do tabuleiro inimigo para atacar.
 7. O botao `Mostrar eventos` abre ou fecha o log da partida.
+8. Ao final, use `Nova partida` para reconectar e jogar novamente.
+
+Durante a partida, a interface mostra quantos navios ainda restam para voce e para o inimigo. Um navio afundado aparece com `F`.
 
 ## Partidas mistas
 
@@ -171,3 +207,9 @@ O servidor aceita qualquer combinacao entre os dois clientes atuais:
 Quem conectar primeiro sera o `Jogador 1`. Quem conectar depois sera o `Jogador 2`.
 
 Como o protocolo e o mesmo para os dois clientes, a partida funciona normalmente mesmo com interfaces diferentes.
+
+## Robustez
+
+- O servidor trata desconexao no meio da partida e avisa o outro jogador com `GAME_OVER OPPONENT_LEFT`.
+- Depois que uma partida termina, o servidor fecha os clientes daquela partida e volta a aguardar dois novos jogadores.
+- Cada cliente valida coordenadas e posicionamento antes de enviar as jogadas principais.

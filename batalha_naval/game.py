@@ -1,5 +1,20 @@
 Coord = tuple[int, int]
 
+EMPTY = "."
+SHIP = "S"
+HIT = "H"
+MISS = "M"
+
+CLIENT_SHIP = "N"
+CLIENT_HIT = "X"
+CLIENT_MISS = "*"
+CLIENT_SUNK = "F"
+
+RESULT_MISS = "MISS"
+RESULT_HIT = "HIT"
+RESULT_SUNK = "SUNK"
+ATTACK_RESULTS = {RESULT_MISS, RESULT_HIT, RESULT_SUNK}
+
 DEFAULT_DIRECTIONS = {
     "H": "D",
     "V": "B",
@@ -27,7 +42,7 @@ DIRECTION_ALIASES = {
 
 
 def create_board(size: int) -> list[list[str]]:
-    return [["." for _ in range(size)] for _ in range(size)]
+    return [[EMPTY for _ in range(size)] for _ in range(size)]
 
 
 def normalize_orientation(text: str) -> str:
@@ -107,3 +122,22 @@ def build_ship_cells(
 
 def coord_to_text(row: int, col: int) -> str:
     return f"{chr(ord('A') + row)}{col + 1}"
+
+
+def result_to_client_mark(result: str) -> str:
+    result = result.strip().upper()
+    if result == RESULT_MISS:
+        return CLIENT_MISS
+    if result == RESULT_SUNK:
+        return CLIENT_SUNK
+    if result == RESULT_HIT:
+        return CLIENT_HIT
+    raise ValueError(f"Resultado de ataque invalido: {result}")
+
+
+def translate_result(result: str) -> str:
+    return {
+        RESULT_MISS: "agua",
+        RESULT_HIT: "acertou um navio",
+        RESULT_SUNK: "afundou um navio",
+    }.get(result.strip().upper(), result)

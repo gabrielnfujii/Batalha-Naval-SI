@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "batalha-naval-si"
+version = "0.1.0"
+description = "MVP distribuido de Batalha Naval usando sockets TCP."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.7,<7"]
+
+[project.scripts]
+batalha-naval-server = "batalha_naval.cli:main_server"
+batalha-naval-client = "batalha_naval.cli:main_client_gui"
+batalha-naval-terminal = "batalha_naval.cli:main_client_terminal"

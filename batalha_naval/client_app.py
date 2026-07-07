@@ -1,7 +1,40 @@
 import socket
 
-from batalha_naval.config import HOST, PORT
-from batalha_naval.game import build_ship_cells, create_board, normalize_direction, parse_coordinate
+from batalha_naval.config import HOST, PORT, SHIP_SIZES
+from batalha_naval.game import (
+    CLIENT_HIT,
+    CLIENT_MISS,
+    CLIENT_SHIP,
+    CLIENT_SUNK,
+    EMPTY,
+    RESULT_SUNK,
+    Coord,
+    build_ship_cells,
+    create_board,
+    normalize_direction,
+    parse_coordinate,
+    result_to_client_mark,
+    translate_result,
+)
+from batalha_naval.protocol import (
+    CMD_ATTACK,
+    CMD_ERROR,
+    CMD_GAME_OVER,
+    CMD_INCOMING,
+    CMD_INFO,
+    CMD_PLACE,
+    CMD_PLACED,
+    CMD_SHOT_RESULT,
+    CMD_START,
+    CMD_WAIT,
+    CMD_WELCOME,
+    CMD_YOUR_TURN,
+    GAME_LOSE,
+    GAME_OPPONENT_LEFT,
+    GAME_WIN,
+    build_message,
+    parse_message,
+)
 
 
 def render_board(board: list[list[str]]) -> str:
@@ -15,8 +48,20 @@ def render_board(board: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def show_boards(own_board: list[list[str]], shots_board: list[list[str]]) -> None:
+def remaining_ships(board: list[list[str]], ships: list[set[Coord]]) -> int:
+    return sum(any(board[row][col] not in {CLIENT_HIT, CLIENT_SUNK} for row, col in ship) for ship in ships)
+
+
+def show_boards(
+    own_board: list[list[str]],
+    shots_board: list[list[str]],
+    own_ships: list[set[Coord]] | None = None,
+    enemy_ships_remaining: int | None = None,
+) -> None:
     print()
+    if own_ships is not None and enemy_ships_remaining is not None:
+        print(f"Navios restantes - voce: {remaining_ships(own_board, own_ships)} | inimigo: {enemy_ships_remaining}")
+        print()
     print("Seu tabuleiro:")
     print(render_board(own_board))
     print()
@@ -25,22 +70,39 @@ def show_boards(own_board: list[list[str]], shots_board: list[list[str]]) -> Non
     print()
 
 
-def mark_ship(board: list[list[str]], start_text: str, orientation: str, ship_size: int, direction: str | None = None) -> None:
-    for row, col in build_ship_cells(start_text, orientation, ship_size, len(board), direction=direction):
-        board[row][col] = "N"
+def mark_ship(
+    board: list[list[str]],
+    start_text: str,
+    orientation: str,
+    ship_size: int,
+    direction: str | None = None,
+) -> set[Coord]:
+    cells = set(build_ship_cells(start_text, orientation, ship_size, len(board), direction=direction))
+    for row, col in cells:
+        board[row][col] = CLIENT_SHIP
+    return cells
 
 
 def mark_shot(board: list[list[str]], coord_text: str, result: str) -> None:
     row, col = parse_coordinate(coord_text, len(board))
-    board[row][col] = "*" if result == "MISS" else "X"
+    board[row][col] = result_to_client_mark(result)
 
 
-def mark_incoming(board: list[list[str]], coord_text: str, result: str) -> None:
+def mark_incoming(board: list[list[str]], ships: list[set[Coord]], coord_text: str, result: str) -> None:
     row, col = parse_coordinate(coord_text, len(board))
-    board[row][col] = "*" if result == "MISS" else "X"
+    coord = (row, col)
+
+    if result == RESULT_SUNK:
+        for ship in ships:
+            if coord in ship:
+                for ship_row, ship_col in ship:
+                    board[ship_row][ship_col] = CLIENT_SUNK
+                return
+
+    board[row][col] = result_to_client_mark(result)
 
 
-def prompt_placement(ship_size: int, board_size: int) -> str:
+def prompt_placement(ship_size: int, board_size: int, own_board: list[list[str]]) -> str:
     while True:
         raw = input(f"Posicione o navio de tamanho {ship_size} (ex: A1 H D): ").strip().upper()
         parts = raw.split()
@@ -55,12 +117,16 @@ def prompt_placement(ship_size: int, board_size: int) -> str:
         try:
             parse_coordinate(coord_text, board_size)
             normalized_direction = normalize_direction(orientation, direction)
-            build_ship_cells(coord_text, orientation, ship_size, board_size, direction=normalized_direction)
+            cells = build_ship_cells(coord_text, orientation, ship_size, board_size, direction=normalized_direction)
         except ValueError:
             print("Entrada invalida. Use algo como A1 H D.")
             continue
 
-        return f"PLACE {coord_text} {orientation} {normalized_direction}"
+        if any(own_board[row][col] != EMPTY for row, col in cells):
+            print("Entrada invalida. O navio sobrepoe outro navio.")
+            continue
+
+        return build_message(CMD_PLACE, coord_text, orientation, normalized_direction)
 
 
 def prompt_attack(board_size: int) -> str:
@@ -73,20 +139,14 @@ def prompt_attack(board_size: int) -> str:
             print("Coordenada invalida. Use algo como B3.")
             continue
 
-        return f"ATTACK {raw}"
-
-
-def translate_result(result: str) -> str:
-    return {
-        "MISS": "agua",
-        "HIT": "acertou um navio",
-        "SUNK": "afundou um navio",
-    }.get(result, result)
+        return build_message(CMD_ATTACK, raw)
 
 
 def run_client(host: str = HOST, port: int = PORT) -> None:
     own_board: list[list[str]] = []
     shots_board: list[list[str]] = []
+    own_ships: list[set[Coord]] = []
+    enemy_ships_remaining = len(SHIP_SIZES)
     board_size = 0
 
     try:
@@ -105,56 +165,72 @@ def run_client(host: str = HOST, port: int = PORT) -> None:
                         if not line:
                             continue
 
-                        parts = line.split()
-                        command = parts[0]
+                        try:
+                            message = parse_message(line)
+                        except ValueError:
+                            continue
 
-                        if command == "WELCOME":
-                            board_size = int(parts[2])
+                        command = message.command
+                        args = message.args
+
+                        if command == CMD_WELCOME:
+                            board_size = int(args[1])
                             own_board = create_board(board_size)
                             shots_board = create_board(board_size)
-                            print(f"Conectado como Jogador {parts[1]}. Tabuleiro {board_size}x{board_size}.")
-                        elif command == "INFO":
-                            print(" ".join(parts[1:]))
-                        elif command == "PLACE":
-                            show_boards(own_board, shots_board)
-                            ship_size = int(parts[1])
-                            writer.write(prompt_placement(ship_size, board_size) + "\n")
+                            own_ships = []
+                            enemy_ships_remaining = len(SHIP_SIZES)
+                            print(f"Conectado como Jogador {args[0]}. Tabuleiro {board_size}x{board_size}.")
+                        elif command == CMD_INFO:
+                            print(message.text)
+                        elif command == CMD_PLACE:
+                            show_boards(own_board, shots_board, own_ships, enemy_ships_remaining)
+                            ship_size = int(args[0])
+                            writer.write(prompt_placement(ship_size, board_size, own_board) + "\n")
                             writer.flush()
-                        elif command == "PLACED":
-                            coord_text = parts[1]
-                            orientation = parts[2]
-                            direction = parts[3] if len(parts) >= 5 else None
-                            ship_size = int(parts[4] if len(parts) >= 5 else parts[3])
-                            mark_ship(own_board, coord_text, orientation, ship_size, direction)
+                        elif command == CMD_PLACED:
+                            coord_text = args[0]
+                            orientation = args[1]
+                            direction = args[2] if len(args) >= 4 else None
+                            ship_size = int(args[3] if len(args) >= 4 else args[2])
+                            own_ships.append(mark_ship(own_board, coord_text, orientation, ship_size, direction))
                             if direction is None:
                                 print(f"Navio posicionado em {coord_text} {orientation}.")
                             else:
                                 print(f"Navio posicionado em {coord_text} {orientation} {direction}.")
-                        elif command == "START":
+                        elif command == CMD_START:
                             print("A partida comecou.")
-                            show_boards(own_board, shots_board)
-                        elif command == "WAIT":
+                            show_boards(own_board, shots_board, own_ships, enemy_ships_remaining)
+                        elif command == CMD_WAIT:
                             print("Aguardando o turno do outro jogador...")
-                        elif command == "YOUR_TURN":
-                            show_boards(own_board, shots_board)
+                        elif command == CMD_YOUR_TURN:
+                            show_boards(own_board, shots_board, own_ships, enemy_ships_remaining)
                             writer.write(prompt_attack(board_size) + "\n")
                             writer.flush()
-                        elif command == "SHOT_RESULT":
-                            coord_text = parts[1]
-                            result = parts[2]
+                        elif command == CMD_SHOT_RESULT:
+                            coord_text = args[0]
+                            result = args[1]
                             mark_shot(shots_board, coord_text, result)
+                            if result == RESULT_SUNK:
+                                enemy_ships_remaining = max(0, enemy_ships_remaining - 1)
                             print(f"Ataque em {coord_text}: {translate_result(result)}.")
-                        elif command == "INCOMING":
-                            coord_text = parts[1]
-                            result = parts[2]
-                            mark_incoming(own_board, coord_text, result)
+                        elif command == CMD_INCOMING:
+                            coord_text = args[0]
+                            result = args[1]
+                            mark_incoming(own_board, own_ships, coord_text, result)
                             print(f"Oponente atacou {coord_text}: {translate_result(result)}.")
-                        elif command == "ERROR":
-                            print("Erro:", " ".join(parts[1:]))
-                        elif command == "GAME_OVER":
-                            status = parts[1]
-                            print("Voce venceu." if status == "WIN" else "Voce perdeu.")
-                            show_boards(own_board, shots_board)
+                        elif command == CMD_ERROR:
+                            print("Erro:", message.text)
+                        elif command == CMD_GAME_OVER:
+                            status = args[0]
+                            if status == GAME_WIN:
+                                print("Voce venceu.")
+                            elif status == GAME_LOSE:
+                                print("Voce perdeu.")
+                            elif status == GAME_OPPONENT_LEFT:
+                                print("Oponente desconectou. Voce venceu por abandono.")
+                            else:
+                                print(f"Fim de jogo: {status}.")
+                            show_boards(own_board, shots_board, own_ships, enemy_ships_remaining)
                             return
     except ConnectionRefusedError:
         print(f"Nao foi possivel conectar ao servidor em {host}:{port}.")

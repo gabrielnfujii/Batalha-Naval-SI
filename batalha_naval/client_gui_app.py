@@ -1,8 +1,43 @@
 import socket
 from datetime import datetime
 
-from batalha_naval.config import BOARD_SIZE, HOST, PORT
-from batalha_naval.game import build_ship_cells, coord_to_text, create_board, normalize_direction, parse_coordinate
+from batalha_naval.config import BOARD_SIZE, HOST, PORT, SHIP_SIZES
+from batalha_naval.game import (
+    CLIENT_HIT,
+    CLIENT_MISS,
+    CLIENT_SHIP,
+    CLIENT_SUNK,
+    EMPTY,
+    RESULT_MISS,
+    RESULT_HIT,
+    RESULT_SUNK,
+    build_ship_cells,
+    coord_to_text,
+    create_board,
+    normalize_direction,
+    parse_coordinate,
+    result_to_client_mark,
+    translate_result,
+)
+from batalha_naval.protocol import (
+    CMD_ATTACK,
+    CMD_ERROR,
+    CMD_GAME_OVER,
+    CMD_INCOMING,
+    CMD_INFO,
+    CMD_PLACE,
+    CMD_PLACED,
+    CMD_SHOT_RESULT,
+    CMD_START,
+    CMD_WAIT,
+    CMD_WELCOME,
+    CMD_YOUR_TURN,
+    GAME_LOSE,
+    GAME_OPPONENT_LEFT,
+    GAME_WIN,
+    build_message,
+    parse_message,
+)
 
 try:
     from PySide6.QtCore import QThread, Qt, Signal
@@ -64,16 +99,18 @@ BOARD_FOCUS_STYLES = {
 }
 
 OWN_COLORS = {
-    ".": "#d9edf8",
-    "N": "#5b6f86",
-    "X": "#dc2626",
-    "*": "#f7fbff",
+    EMPTY: "#d9edf8",
+    CLIENT_SHIP: "#5b6f86",
+    CLIENT_HIT: "#dc2626",
+    CLIENT_MISS: "#f7fbff",
+    CLIENT_SUNK: "#7f1d1d",
 }
 
 TARGET_COLORS = {
-    ".": "#2b456f",
-    "X": "#dc2626",
-    "*": "#f7fbff",
+    EMPTY: "#2b456f",
+    CLIENT_HIT: "#dc2626",
+    CLIENT_MISS: "#f7fbff",
+    CLIENT_SUNK: "#7f1d1d",
 }
 
 PREVIEW_VALID_BG = "#a7f3d0"
@@ -174,6 +211,8 @@ class BattleshipGUIClient(QWidget):
         self.board_size = BOARD_SIZE
         self.own_board = create_board(self.board_size)
         self.shots_board = create_board(self.board_size)
+        self.own_ships: list[set[tuple[int, int]]] = []
+        self.enemy_ships_remaining = len(SHIP_SIZES)
         self.own_buttons: list[list[BoardCellButton]] = []
         self.target_buttons: list[list[BoardCellButton]] = []
 
@@ -201,6 +240,7 @@ class BattleshipGUIClient(QWidget):
         self._set_board_focus(self.target_panel, self.target_title_label, self.target_subtitle_label, "neutral")
         self._sync_direction_selection()
         self._sync_connection_controls()
+        self._update_scoreboard()
         self._refresh_boards()
 
     def _build_layout(self) -> None:
@@ -246,6 +286,11 @@ class BattleshipGUIClient(QWidget):
         self.connection_button.clicked.connect(self._handle_connection_button)
         toolbar_layout.addLayout(network_layout)
         toolbar_layout.addWidget(self.connection_button)
+
+        self.new_match_button = QPushButton("Nova partida")
+        self.new_match_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_match_button.clicked.connect(self._handle_new_match_button)
+        toolbar_layout.addWidget(self.new_match_button)
         toolbar_layout.addStretch(1)
 
         session_layout = QHBoxLayout()
@@ -265,6 +310,13 @@ class BattleshipGUIClient(QWidget):
         self.phase_badge = QLabel()
         self.phase_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         session_layout.addWidget(self.phase_badge)
+
+        self.score_label = QLabel()
+        self.score_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.score_label.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; background-color: #edf3f9; border: 1px solid {CARD_EDGE}; border-radius: 10px; padding: 4px 10px; font-size: 13px; font-weight: 700;"
+        )
+        session_layout.addWidget(self.score_label)
 
         toolbar_layout.addLayout(session_layout)
         root.addWidget(self.toolbar_card)
@@ -463,6 +515,24 @@ class BattleshipGUIClient(QWidget):
         if log:
             self._append_log(title if not hint else f"{title} {hint}")
 
+    def _remaining_own_ships(self) -> int:
+        return sum(
+            any(self.own_board[row][col] not in {CLIENT_HIT, CLIENT_SUNK} for row, col in ship)
+            for ship in self.own_ships
+        )
+
+    def _update_scoreboard(self) -> None:
+        self.score_label.setText(f"Voce: {self._remaining_own_ships()} | Inimigo: {self.enemy_ships_remaining}")
+
+    def _mark_own_sunk_ship(self, row: int, col: int) -> bool:
+        coord = (row, col)
+        for ship in self.own_ships:
+            if coord in ship:
+                for ship_row, ship_col in ship:
+                    self.own_board[ship_row][ship_col] = CLIENT_SUNK
+                return True
+        return False
+
     def _set_board_focus(self, panel: QFrame, title_label: QLabel, subtitle_label: QLabel, tone: str) -> None:
         border, title_color, subtitle_color = BOARD_FOCUS_STYLES[tone]
         self._style_card(panel, border_color=border)
@@ -484,6 +554,13 @@ class BattleshipGUIClient(QWidget):
             self.connection_button.setStyleSheet(
                 f"QPushButton {{ background-color: {ACCENT}; color: white; border: none; border-radius: 11px; padding: 8px 14px; font-size: 13px; font-weight: 700; }} QPushButton:hover {{ background-color: {ACCENT_DARK}; }}"
             )
+
+        self.new_match_button.setEnabled(not self.connected)
+        self.new_match_button.setStyleSheet(
+            f"QPushButton {{ background-color: {CARD_BG}; color: {TEXT_PRIMARY}; border: 1px solid {CARD_EDGE}; border-radius: 11px; padding: 8px 14px; font-size: 13px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background-color: #eef4fb; }}"
+            f"QPushButton:disabled {{ background-color: #f1f5f9; color: #94a3b8; border-color: #e2e8f0; }}"
+        )
 
     def _set_orientation(self, value: str) -> None:
         self.orientation = value
@@ -607,7 +684,7 @@ class BattleshipGUIClient(QWidget):
 
         if self.connected and not self.game_over and self.is_my_turn and self.hover_target_cell is not None:
             row, col = self.hover_target_cell
-            if self.shots_board[row][col] not in {"X", "*"}:
+            if self.shots_board[row][col] not in {CLIENT_HIT, CLIENT_MISS, CLIENT_SUNK}:
                 button = self.target_buttons[row][col]
                 button.setStyleSheet(self._cell_style(TARGET_HOVER_BG, TEXT_PRIMARY, "#22d3ee"))
 
@@ -616,9 +693,9 @@ class BattleshipGUIClient(QWidget):
     def _render_own_cell(self, row: int, col: int, preview_cells: set[tuple[int, int]], preview_valid: bool) -> None:
         cell = self.own_board[row][col]
         button = self.own_buttons[row][col]
-        text = {"N": "N", "X": "X", "*": "", ".": ""}.get(cell, "")
-        fg = "white" if cell in {"N", "X"} else TEXT_PRIMARY
-        bg = OWN_COLORS.get(cell, OWN_COLORS["."])
+        text = {CLIENT_SHIP: "N", CLIENT_HIT: "X", CLIENT_SUNK: "F", CLIENT_MISS: "", EMPTY: ""}.get(cell, "")
+        fg = "white" if cell in {CLIENT_SHIP, CLIENT_HIT, CLIENT_SUNK} else TEXT_PRIMARY
+        bg = OWN_COLORS.get(cell, OWN_COLORS[EMPTY])
         border = "#cbd5e1"
 
         if (row, col) in preview_cells:
@@ -634,10 +711,10 @@ class BattleshipGUIClient(QWidget):
     def _render_target_cell(self, row: int, col: int) -> None:
         cell = self.shots_board[row][col]
         button = self.target_buttons[row][col]
-        text = {"X": "X", "*": "", ".": ""}.get(cell, "")
-        fg = "white" if cell in {"X", "."} else TEXT_PRIMARY
-        bg = TARGET_COLORS.get(cell, TARGET_COLORS["."])
-        border = "#1e3a5f" if cell == "." else "#cbd5e1"
+        text = {CLIENT_HIT: "X", CLIENT_SUNK: "F", CLIENT_MISS: "", EMPTY: ""}.get(cell, "")
+        fg = "white" if cell in {CLIENT_HIT, CLIENT_SUNK, EMPTY} else TEXT_PRIMARY
+        bg = TARGET_COLORS.get(cell, TARGET_COLORS[EMPTY])
+        border = "#1e3a5f" if cell == EMPTY else "#cbd5e1"
 
         button.setText(text)
         button.setStyleSheet(self._cell_style(bg, fg, border))
@@ -679,7 +756,7 @@ class BattleshipGUIClient(QWidget):
 
         for row_index, row_buttons in enumerate(self.target_buttons):
             for col_index, button in enumerate(row_buttons):
-                already_attacked = self.shots_board[row_index][col_index] in {"X", "*"}
+                already_attacked = self.shots_board[row_index][col_index] in {CLIENT_HIT, CLIENT_MISS, CLIENT_SUNK}
                 enabled = can_attack and not already_attacked
                 button.setEnabled(enabled)
                 button.setCursor(Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor)
@@ -706,7 +783,7 @@ class BattleshipGUIClient(QWidget):
         except ValueError:
             return [(row, col)], False
 
-        valid = all(self.own_board[cell_row][cell_col] == "." for cell_row, cell_col in cells)
+        valid = all(self.own_board[cell_row][cell_col] == EMPTY for cell_row, cell_col in cells)
         return cells, valid
 
     def _validate_network_settings(self) -> tuple[str, int] | None:
@@ -741,6 +818,12 @@ class BattleshipGUIClient(QWidget):
         else:
             self.connect_to_server()
 
+    def _handle_new_match_button(self) -> None:
+        if self.connected:
+            self.disconnect_from_server()
+        self._reset_local_state()
+        self.connect_to_server()
+
     def connect_to_server(self) -> None:
         if self.connected:
             return
@@ -750,6 +833,7 @@ class BattleshipGUIClient(QWidget):
             return
 
         self.host, self.port = network_settings
+        self._reset_local_state()
         self._set_status("Conectando...", f"{self.host}:{self.port}", "accent")
 
         try:
@@ -808,93 +892,125 @@ class BattleshipGUIClient(QWidget):
         if not line:
             return
 
-        parts = line.split()
-        command = parts[0]
+        try:
+            message = parse_message(line)
+        except ValueError as error:
+            self._set_status("Mensagem invalida.", str(error), "danger")
+            return
 
-        if command == "WELCOME":
-            player_number = parts[1]
-            board_size = int(parts[2])
-            self.player_label.setText(f"Jogador {player_number}")
-            self.own_board = create_board(board_size)
-            self.shots_board = create_board(board_size)
-            self.hover_own_cell = None
-            self.hover_target_cell = None
-            self._build_boards(board_size)
-            self._set_phase("Lobby", "accent")
-            self._set_status(f"Jogador {player_number}.", "Aguardando inicio.", "accent")
-        elif command == "INFO":
-            self._set_status("Servidor", " ".join(parts[1:]), "neutral")
-        elif command == "PLACE":
-            self.current_ship_size = int(parts[1])
-            self.hover_own_cell = None
-            self._set_phase("Posicionando", "warning")
-            self._set_status(f"Navio de {self.current_ship_size}.", "Escolha eixo e sentido.", "warning")
-        elif command == "PLACED":
-            coord_text = parts[1]
-            orientation = parts[2]
-            direction = parts[3] if len(parts) >= 5 else None
-            ship_size = int(parts[4] if len(parts) >= 5 else parts[3])
-            self.current_ship_size = None
-            self.hover_own_cell = None
-            for row, col in build_ship_cells(coord_text, orientation, ship_size, self.board_size, direction=direction):
-                self.own_board[row][col] = "N"
-            self._set_status(
-                f"Navio em {coord_text}.",
-                f"{orientation} para {self._format_direction_label(orientation, direction)}.",
-                "success",
-            )
-        elif command == "START":
-            self.game_over = False
-            self.hover_own_cell = None
-            self.hover_target_cell = None
-            self._set_phase("Em partida", "accent")
-            self._set_status("Partida iniciada.", "Aguarde o turno.", "accent")
-        elif command == "WAIT":
-            self.is_my_turn = False
-            self.hover_target_cell = None
-            self._set_phase("Aguardando", "neutral")
-            self._set_status("Turno do oponente.", "", "neutral")
-        elif command == "YOUR_TURN":
-            self.is_my_turn = True
-            self.hover_target_cell = None
-            self._set_phase("Sua vez", "success")
-            self._set_status("Sua vez.", "Clique no alvo.", "success")
-        elif command == "SHOT_RESULT":
-            coord_text = parts[1]
-            result = parts[2]
-            row, col = parse_coordinate(coord_text, self.board_size)
-            self.shots_board[row][col] = "*" if result == "MISS" else "X"
-            self.hover_target_cell = None
-            self._set_status(f"{coord_text}: {self._translate_result(result)}.", "", self._tone_for_result(result))
-        elif command == "INCOMING":
-            coord_text = parts[1]
-            result = parts[2]
-            row, col = parse_coordinate(coord_text, self.board_size)
-            self.own_board[row][col] = "*" if result == "MISS" else "X"
-            self._set_status(
-                f"Inimigo em {coord_text}: {self._translate_result(result)}.",
-                "",
-                self._tone_for_result(result),
-            )
-        elif command == "ERROR":
-            error_message = " ".join(parts[1:])
-            self._set_status("Acao invalida.", error_message, "danger")
-            QMessageBox.warning(self, "Acao invalida", error_message)
-        elif command == "GAME_OVER":
-            self.is_my_turn = False
-            self.current_ship_size = None
-            self.hover_own_cell = None
-            self.hover_target_cell = None
-            self.game_over = True
-            if parts[1] == "WIN":
-                self._set_phase("Vitoria", "success")
-                self._set_status("Voce venceu.", "", "success")
-                QMessageBox.information(self, "Fim de jogo", "Voce venceu.")
-            else:
-                self._set_phase("Derrota", "danger")
-                self._set_status("Voce perdeu.", "", "danger")
-                QMessageBox.information(self, "Fim de jogo", "Voce perdeu.")
+        command = message.command
+        args = message.args
 
+        try:
+            if command == CMD_WELCOME:
+                player_number = args[0]
+                board_size = int(args[1])
+                self.player_label.setText(f"Jogador {player_number}")
+                self.own_board = create_board(board_size)
+                self.shots_board = create_board(board_size)
+                self.own_ships = []
+                self.enemy_ships_remaining = len(SHIP_SIZES)
+                self.hover_own_cell = None
+                self.hover_target_cell = None
+                self._build_boards(board_size)
+                self._set_phase("Lobby", "accent")
+                self._set_status(f"Jogador {player_number}.", "Aguardando inicio.", "accent")
+            elif command == CMD_INFO:
+                self._set_status("Servidor", message.text, "neutral")
+            elif command == CMD_PLACE:
+                self.current_ship_size = int(args[0])
+                self.hover_own_cell = None
+                self._set_phase("Posicionando", "warning")
+                self._set_status(f"Navio de {self.current_ship_size}.", "Escolha eixo e sentido.", "warning")
+            elif command == CMD_PLACED:
+                coord_text = args[0].upper()
+                orientation = args[1].upper()
+                direction = args[2].upper() if len(args) >= 4 else None
+                ship_size = int(args[3] if len(args) >= 4 else args[2])
+                self.current_ship_size = None
+                self.hover_own_cell = None
+                ship_cells = set(build_ship_cells(coord_text, orientation, ship_size, self.board_size, direction=direction))
+                self.own_ships.append(ship_cells)
+                for row, col in ship_cells:
+                    self.own_board[row][col] = CLIENT_SHIP
+                self._set_status(
+                    f"Navio em {coord_text}.",
+                    f"{orientation} para {self._format_direction_label(orientation, direction)}.",
+                    "success",
+                )
+            elif command == CMD_START:
+                self.game_over = False
+                self.hover_own_cell = None
+                self.hover_target_cell = None
+                self._set_phase("Em partida", "accent")
+                self._set_status("Partida iniciada.", "Aguarde o turno.", "accent")
+            elif command == CMD_WAIT:
+                self.is_my_turn = False
+                self.hover_target_cell = None
+                self._set_phase("Aguardando", "neutral")
+                self._set_status("Turno do oponente.", "", "neutral")
+            elif command == CMD_YOUR_TURN:
+                self.is_my_turn = True
+                self.hover_target_cell = None
+                self._set_phase("Sua vez", "success")
+                self._set_status("Sua vez.", "Clique no alvo.", "success")
+            elif command == CMD_SHOT_RESULT:
+                coord_text = args[0].upper()
+                result = args[1].upper()
+                row, col = parse_coordinate(coord_text, self.board_size)
+                self.shots_board[row][col] = result_to_client_mark(result)
+                if result == RESULT_SUNK:
+                    self.enemy_ships_remaining = max(0, self.enemy_ships_remaining - 1)
+                self.hover_target_cell = None
+                self._set_status(f"{coord_text}: {translate_result(result)}.", "", self._tone_for_result(result))
+            elif command == CMD_INCOMING:
+                coord_text = args[0].upper()
+                result = args[1].upper()
+                row, col = parse_coordinate(coord_text, self.board_size)
+                if result != RESULT_SUNK or not self._mark_own_sunk_ship(row, col):
+                    self.own_board[row][col] = result_to_client_mark(result)
+                self._set_status(
+                    f"Inimigo em {coord_text}: {translate_result(result)}.",
+                    "",
+                    self._tone_for_result(result),
+                )
+            elif command == CMD_ERROR:
+                error_message = message.text
+                self._set_status("Acao invalida.", error_message, "danger")
+                QMessageBox.warning(self, "Acao invalida", error_message)
+            elif command == CMD_GAME_OVER:
+                status = args[0].upper()
+                self.is_my_turn = False
+                self.current_ship_size = None
+                self.hover_own_cell = None
+                self.hover_target_cell = None
+                self.game_over = True
+
+                if status == GAME_WIN:
+                    self._set_phase("Vitoria", "success")
+                    self._set_status("Voce venceu.", "Use Nova partida para jogar novamente.", "success")
+                    QMessageBox.information(self, "Fim de jogo", "Voce venceu.")
+                elif status == GAME_LOSE:
+                    self._set_phase("Derrota", "danger")
+                    self._set_status("Voce perdeu.", "Use Nova partida para tentar de novo.", "danger")
+                    QMessageBox.information(self, "Fim de jogo", "Voce perdeu.")
+                elif status == GAME_OPPONENT_LEFT:
+                    self._set_phase("Abandono", "warning")
+                    self._set_status("Oponente desconectou.", "Voce venceu por abandono.", "warning")
+                    QMessageBox.information(self, "Fim de jogo", "Oponente desconectou.")
+                else:
+                    self._set_phase("Encerrada", "neutral")
+                    self._set_status("Partida encerrada.", status, "neutral")
+
+                self.connected = False
+                self._close_connection()
+                self._stop_listener()
+                self._set_connection_state("Desconectado", "neutral")
+                self._sync_connection_controls()
+        except (IndexError, ValueError) as error:
+            self._set_status("Mensagem invalida.", f"{line} ({error})", "danger")
+
+        self._update_scoreboard()
         self._refresh_boards()
 
     def _handle_own_board_click(self, row: int, col: int) -> None:
@@ -910,7 +1026,7 @@ class BattleshipGUIClient(QWidget):
         direction = normalize_direction(self.orientation, self.direction)
         self.current_ship_size = None
         self.hover_own_cell = None
-        self._send_line(f"PLACE {coordinate} {self.orientation} {direction}")
+        self._send_line(build_message(CMD_PLACE, coordinate, self.orientation, direction))
         self._set_status(
             f"Enviando navio em {coordinate}.",
             f"{self.orientation} para {self._format_direction_label(self.orientation, direction)}.",
@@ -922,14 +1038,14 @@ class BattleshipGUIClient(QWidget):
         if not self.connected or self.game_over or not self.is_my_turn:
             return
 
-        if self.shots_board[row][col] in {"X", "*"}:
+        if self.shots_board[row][col] in {CLIENT_HIT, CLIENT_MISS, CLIENT_SUNK}:
             self._set_status("Casa ja usada.", "", "warning")
             return
 
         coordinate = coord_to_text(row, col)
         self.is_my_turn = False
         self.hover_target_cell = None
-        self._send_line(f"ATTACK {coordinate}")
+        self._send_line(build_message(CMD_ATTACK, coordinate))
         self._set_status(f"Ataque em {coordinate}.", "Aguardando resposta.", "accent")
         self._refresh_boards()
 
@@ -948,7 +1064,7 @@ class BattleshipGUIClient(QWidget):
     def _handle_target_hover_enter(self, row: int, col: int) -> None:
         if not self.connected or self.game_over or not self.is_my_turn:
             return
-        if self.shots_board[row][col] in {"X", "*"}:
+        if self.shots_board[row][col] in {CLIENT_HIT, CLIENT_MISS, CLIENT_SUNK}:
             return
         self.hover_target_cell = (row, col)
         self._refresh_boards()
@@ -973,6 +1089,15 @@ class BattleshipGUIClient(QWidget):
         if not self.connected and self.sock is None:
             return
 
+        if self.game_over:
+            self.connected = False
+            self._close_connection()
+            self._stop_listener()
+            self._set_connection_state("Desconectado", "neutral")
+            self._sync_connection_controls()
+            self._refresh_boards()
+            return
+
         self.connected = False
         self._close_connection()
         self._stop_listener()
@@ -988,6 +1113,8 @@ class BattleshipGUIClient(QWidget):
         self.board_size = BOARD_SIZE
         self.own_board = create_board(self.board_size)
         self.shots_board = create_board(self.board_size)
+        self.own_ships = []
+        self.enemy_ships_remaining = len(SHIP_SIZES)
         self.game_over = False
         self.is_my_turn = False
         self.current_ship_size = None
@@ -997,6 +1124,7 @@ class BattleshipGUIClient(QWidget):
         self.orientation = "H"
         self.direction = "D"
         self._build_boards(self.board_size)
+        self._update_scoreboard()
 
     def _close_connection(self) -> None:
         if self.sock is not None:
@@ -1018,19 +1146,11 @@ class BattleshipGUIClient(QWidget):
         self.sock = None
 
     @staticmethod
-    def _translate_result(result: str) -> str:
-        return {
-            "MISS": "agua",
-            "HIT": "acertou um navio",
-            "SUNK": "afundou um navio",
-        }.get(result, result)
-
-    @staticmethod
     def _tone_for_result(result: str) -> str:
         return {
-            "MISS": "neutral",
-            "HIT": "warning",
-            "SUNK": "danger",
+            RESULT_MISS: "neutral",
+            RESULT_HIT: "warning",
+            RESULT_SUNK: "danger",
         }.get(result, "neutral")
 
     @staticmethod
